@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use crate::keybind::Keybind;
+use crate::keybind::Keybinds;
 use crate::settings::{InterfaceView, KeyScheme, ResultFilter, ResultSort};
 
 /// Contents of `config.toml`.
@@ -18,22 +18,8 @@ pub struct FileConfig {
     pub history: HistoryConfig,
     pub search: SearchConfig,
     pub interface: InterfaceConfig,
-    pub keybinds: KeybindsConfig,
+    pub keybinds: Keybinds,
     pub colors: ColorsConfig,
-}
-
-/// Bindings for the Emacs key scheme. The Vim scheme keeps fixed bindings.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct KeybindsConfig {
-    pub edit: Option<Keybind>,
-    pub execute: Option<Keybind>,
-    pub exit: Option<Keybind>,
-    pub sort: Option<Keybind>,
-    pub delete: Option<Keybind>,
-    pub filter: Option<Keybind>,
-    pub up: Option<Keybind>,
-    pub down: Option<Keybind>,
 }
 
 #[derive(Debug, Default, Deserialize)]

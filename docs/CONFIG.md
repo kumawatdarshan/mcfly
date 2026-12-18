@@ -123,7 +123,7 @@ results_selection_hl = "grey"
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `view` | `"top"` or `"bottom"` | `"top"` | Where the results list is drawn. |
-| `key_scheme` | `"emacs"` or `"vim"` | `"emacs"` | Key scheme. `[keybinds]` applies to the Emacs scheme only. |
+| `key_scheme` | `"emacs"` or `"vim"` | `"emacs"` | Key scheme. `[keybinds]` overrides apply on top of either scheme. |
 | `prompt` | string | `"$"` | Prompt shown before the search input. Must be exactly one character. |
 | `light_mode` | bool | `false` | Use the `[colors.lightmode]` palette instead of `[colors.darkmode]`. |
 | `disable_menu` | bool | `false` | Hide the menu bar. |
@@ -131,7 +131,7 @@ results_selection_hl = "grey"
 
 ### `[keybinds]`
 
-Bindings for the Emacs key scheme. Each action is a table:
+Overrides for the active key scheme. Each action is a table:
 
 ```toml
 [keybinds]
@@ -159,13 +159,19 @@ execute = { key = "enter", modifiers = ["ctrl"] }
 
 Notes:
 
+- Only the actions listed in `[keybinds]` override the scheme; anything
+  omitted keeps the scheme's built-in keys. The defaults in the table are
+  the Emacs scheme's keys.
 - Matching is exact on modifiers, with terminal quirks normalized: `enter`
   also matches the `\r` / `\n` characters, `shift+tab` is the same as
   `backtab`, and character matching ignores case and the `shift` modifier.
-- Configured bindings are checked before the built-in Emacs shortcuts, so
-  binding an action to e.g. `ctrl+e` shadows end-of-line.
-- `ctrl+c`, `ctrl+g`, `ctrl+z` and `ctrl+r` always remain emergency exits.
-- The Vim scheme ignores `[keybinds]` and keeps its fixed bindings.
+- Configured bindings take precedence over the active scheme, so binding an
+  action to e.g. `ctrl+e` shadows end-of-line, and a plain character binding
+  shadows typing that character in the Vim insert mode.
+- `ctrl+c`, `ctrl+g`, `ctrl+z` and `ctrl+r` always remain emergency exits,
+  even if a `[keybinds]` entry uses them.
+- The Vim scheme keeps its fixed keys (movement, modes, etc.) for everything
+  not overridden.
 
 ### `[colors.menubar]`, `[colors.darkmode]`, `[colors.lightmode]`
 

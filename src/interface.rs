@@ -4,7 +4,7 @@ use crate::history::History;
 use crate::fixed_length_grapheme_string::FixedLengthGraphemeString;
 use crate::history::Command;
 use crate::history_cleaner;
-use crate::keybind::Keybind;
+use crate::keybind::Action;
 use crate::settings::{InterfaceView, KeyScheme, ResultFilter};
 use crate::settings::{ResultSort, Settings};
 use chrono::{Duration, TimeZone, Utc};
@@ -53,11 +53,14 @@ pub enum MenuMode {
     ConfirmDelete,
 }
 
-/// Label for a key in the menubar: configured bindings for the Emacs scheme,
-/// fixed labels for the Vim scheme.
-fn key_label(interface: &Interface, keybind: &Keybind, vim_label: &str) -> String {
+/// Label for a key in the menubar: a configured `[keybinds]` entry wins,
+/// otherwise the Emacs scheme's default or the Vim scheme's fixed label.
+fn key_label(interface: &Interface, action: Action, vim_label: &str) -> String {
+    if let Some(keybind) = interface.settings.keybinds.configured(action) {
+        return keybind.to_string();
+    }
     match interface.settings.key_scheme {
-        KeyScheme::Emacs => keybind.to_string(),
+        KeyScheme::Emacs => interface.settings.keybinds.emacs(action).to_string(),
         KeyScheme::Vim => String::from(vim_label),
     }
 }
@@ -69,7 +72,7 @@ impl MenuMode {
             MenuMode::Normal => match interface.settings.key_scheme {
                 KeyScheme::Emacs => menu_text.push_str(&format!(
                     " | {} - Exit | ",
-                    key_label(interface, &interface.settings.keybinds.exit, "ESC")
+                    key_label(interface, Action::Exit, "ESC")
                 )),
                 KeyScheme::Vim => {
                     if interface.in_vim_insert_mode {
@@ -84,11 +87,11 @@ impl MenuMode {
             }
         }
 
-        let execute = key_label(interface, &interface.settings.keybinds.execute, "⏎");
-        let edit = key_label(interface, &interface.settings.keybinds.edit, "TAB");
-        let sort = key_label(interface, &interface.settings.keybinds.sort, "F1");
-        let delete = key_label(interface, &interface.settings.keybinds.delete, "F2");
-        let filter = key_label(interface, &interface.settings.keybinds.filter, "F3");
+        let execute = key_label(interface, Action::Execute, "⏎");
+        let edit = key_label(interface, Action::Edit, "TAB");
+        let sort = key_label(interface, Action::Sort, "F1");
+        let delete = key_label(interface, Action::Delete, "F2");
+        let filter = key_label(interface, Action::Filter, "F3");
 
         if interface.settings.disable_run_command {
             menu_text.push_str(&format!("{execute}, {edit} - Edit | "));
@@ -480,15 +483,35 @@ impl<'a> Interface<'a> {
 
             match self.menu_mode {
                 MenuMode::Normal => {
-                    let early_out = match self.settings.key_scheme {
-                        KeyScheme::Emacs => self.select_with_emacs_key_scheme(event),
-                        KeyScheme::Vim => {
-                            if let Event::Key(key_event) = event {
-                                self.select_with_vim_key_scheme(key_event)
+                    let early_out = match event {
+                        // These always escape, even when [keybinds] shadows them.
+                        Event::Key(KeyEvent {
+                            modifiers: KeyModifiers::CONTROL,
+                            code: Char('c' | 'g' | 'z' | 'r'),
+                            kind: KeyEventKind::Press,
+                            ..
+                        }) => {
+                            self.run = false;
+                            self.input.clear();
+                            true
+                        }
+                        // Configured keybinds override whichever scheme is active.
+                        Event::Key(event) => {
+                            if let Some(action) = self.settings.keybinds.action_for(event) {
+                                self.perform_action(action)
                             } else {
-                                false
+                                match self.settings.key_scheme {
+                                    KeyScheme::Emacs => {
+                                        self.select_with_emacs_key_scheme(Event::Key(event))
+                                    }
+                                    KeyScheme::Vim => self.select_with_vim_key_scheme(event),
+                                }
                             }
                         }
+                        event => match self.settings.key_scheme {
+                            KeyScheme::Emacs => self.select_with_emacs_key_scheme(event),
+                            KeyScheme::Vim => false,
+                        },
                     };
 
                     if early_out {
@@ -541,6 +564,56 @@ impl<'a> Interface<'a> {
         terminal::disable_raw_mode().unwrap();
     }
 
+    /// Run an action from `[keybinds]` or a scheme binding.
+    /// Returns true when the interface should close.
+    fn perform_action(&mut self, action: Action) -> bool {
+        match action {
+            Action::Execute => {
+                self.run = !self.settings.disable_run_command;
+                self.accept_selection();
+                true
+            }
+            Action::Edit => {
+                self.run = false;
+                self.accept_selection();
+                true
+            }
+            Action::Exit => {
+                self.run = false;
+                self.input.clear();
+                true
+            }
+            Action::Sort => {
+                self.switch_result_sort();
+                self.refresh_matches(true);
+                false
+            }
+            Action::Delete => {
+                if !self.matches.is_empty() {
+                    if self.settings.delete_without_confirm {
+                        self.delete_selection();
+                    } else {
+                        self.menu_mode = MenuMode::ConfirmDelete;
+                    }
+                }
+                false
+            }
+            Action::Filter => {
+                self.switch_result_filter();
+                self.refresh_matches(true);
+                false
+            }
+            Action::Up => {
+                self.move_selection(MoveSelection::Up);
+                false
+            }
+            Action::Down => {
+                self.move_selection(MoveSelection::Down);
+                false
+            }
+        }
+    }
+
     fn select_with_emacs_key_scheme(&mut self, event: Event) -> bool {
         match event {
             Event::Key(event) => self.handle_emacs_keyevent(event),
@@ -560,16 +633,12 @@ impl<'a> Interface<'a> {
             return false;
         }
         match event {
-            event if self.settings.keybinds.execute.matches(event) => {
-                self.run = !self.settings.disable_run_command;
-                self.accept_selection();
-                return true;
+            event if self.settings.keybinds.emacs(Action::Execute).matches(event) => {
+                return self.perform_action(Action::Execute);
             }
 
-            event if self.settings.keybinds.edit.matches(event) => {
-                self.run = false;
-                self.accept_selection();
-                return true;
+            event if self.settings.keybinds.emacs(Action::Edit).matches(event) => {
+                return self.perform_action(Action::Edit);
             }
 
             KeyEvent {
@@ -582,10 +651,8 @@ impl<'a> Interface<'a> {
                 return true;
             }
 
-            event if self.settings.keybinds.exit.matches(event) => {
-                self.run = false;
-                self.input.clear();
-                return true;
+            event if self.settings.keybinds.emacs(Action::Exit).matches(event) => {
+                return self.perform_action(Action::Exit);
             }
 
             KeyEvent {
@@ -654,12 +721,12 @@ impl<'a> Interface<'a> {
                 ..
             } => self.input.move_cursor(Move::Forward),
 
-            event if self.settings.keybinds.up.matches(event) => {
-                self.move_selection(MoveSelection::Up)
+            event if self.settings.keybinds.emacs(Action::Up).matches(event) => {
+                self.perform_action(Action::Up);
             }
 
-            event if self.settings.keybinds.down.matches(event) => {
-                self.move_selection(MoveSelection::Down)
+            event if self.settings.keybinds.emacs(Action::Down).matches(event) => {
+                self.perform_action(Action::Down);
             }
 
             KeyEvent {
@@ -692,24 +759,16 @@ impl<'a> Interface<'a> {
                 self.refresh_matches(true);
             }
 
-            event if self.settings.keybinds.sort.matches(event) => {
-                self.switch_result_sort();
-                self.refresh_matches(true);
+            event if self.settings.keybinds.emacs(Action::Sort).matches(event) => {
+                self.perform_action(Action::Sort);
             }
 
-            event if self.settings.keybinds.delete.matches(event) => {
-                if !self.matches.is_empty() {
-                    if self.settings.delete_without_confirm {
-                        self.delete_selection();
-                    } else {
-                        self.menu_mode = MenuMode::ConfirmDelete;
-                    }
-                }
+            event if self.settings.keybinds.emacs(Action::Delete).matches(event) => {
+                self.perform_action(Action::Delete);
             }
 
-            event if self.settings.keybinds.filter.matches(event) => {
-                self.switch_result_filter();
-                self.refresh_matches(true);
+            event if self.settings.keybinds.emacs(Action::Filter).matches(event) => {
+                self.perform_action(Action::Filter);
             }
             _ => {}
         }

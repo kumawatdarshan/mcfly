@@ -529,31 +529,7 @@ impl Settings {
             self.disable_run_command = disable_run_command;
         }
 
-        let keybinds = file_config.keybinds;
-        if let Some(edit) = keybinds.edit {
-            self.keybinds.edit = edit;
-        }
-        if let Some(execute) = keybinds.execute {
-            self.keybinds.execute = execute;
-        }
-        if let Some(exit) = keybinds.exit {
-            self.keybinds.exit = exit;
-        }
-        if let Some(sort) = keybinds.sort {
-            self.keybinds.sort = sort;
-        }
-        if let Some(delete) = keybinds.delete {
-            self.keybinds.delete = delete;
-        }
-        if let Some(filter) = keybinds.filter {
-            self.keybinds.filter = filter;
-        }
-        if let Some(up) = keybinds.up {
-            self.keybinds.up = up;
-        }
-        if let Some(down) = keybinds.down {
-            self.keybinds.down = down;
-        }
+        self.keybinds = file_config.keybinds;
 
         let colors = file_config.colors;
         apply_color(&colors.menubar.bg, &mut self.colors.menubar_bg);
@@ -768,6 +744,7 @@ mod tests {
 
     #[test]
     fn apply_config_overrides_keybinds() {
+        use crate::keybind::Action;
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
         let mut settings = Settings::default();
@@ -782,20 +759,23 @@ mod tests {
         assert!(
             settings
                 .keybinds
-                .edit
+                .configured(Action::Edit)
+                .unwrap()
                 .matches(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL))
         );
         assert!(
             settings
                 .keybinds
-                .execute
+                .configured(Action::Execute)
+                .unwrap()
                 .matches(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT))
         );
-        // Bindings that are not in the file keep their defaults.
+        // Actions that are not in the file keep the scheme's keys.
+        assert!(settings.keybinds.configured(Action::Exit).is_none());
         assert!(
             settings
                 .keybinds
-                .exit
+                .emacs(Action::Exit)
                 .matches(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
         );
     }

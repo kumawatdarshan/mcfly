@@ -317,7 +317,8 @@ light_mode = false
 disable_menu = false
 disable_run_command = false
 
-# Key bindings for the Emacs key scheme (the Vim scheme keeps its fixed bindings).
+# Key binding overrides, applied on top of the active key scheme
+# (emacs or vim). Unset actions keep the scheme's built-in keys.
 # Each binding is a table with a `key` and optional `modifiers`
 # (ctrl, alt, shift, super; aliases: control, option, cmd, ...).
 [keybinds]
