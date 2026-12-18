@@ -1,5 +1,6 @@
 use crate::cli::{Cli, DumpFormat, SortOrder, SubCommand};
 use crate::config::FileConfig;
+use crate::keybind::Keybinds;
 use crate::shell_history;
 use crate::time::parse_timestamp;
 use clap::Parser;
@@ -138,6 +139,7 @@ pub struct Settings {
     pub refresh_training_cache: bool,
     pub lightmode: bool,
     pub key_scheme: KeyScheme,
+    pub keybinds: Keybinds,
     pub history_format: HistoryFormat,
     pub limit: Option<i64>,
     pub skip_environment_check: bool,
@@ -181,6 +183,7 @@ impl Default for Settings {
             fuzzy: 0,
             lightmode: false,
             key_scheme: KeyScheme::Emacs,
+            keybinds: Keybinds::default(),
             history_format: HistoryFormat::Bash,
             limit: None,
             skip_environment_check: false,
@@ -517,6 +520,32 @@ impl Settings {
             self.disable_run_command = disable_run_command;
         }
 
+        let keybinds = file_config.keybinds;
+        if let Some(edit) = keybinds.edit {
+            self.keybinds.edit = edit;
+        }
+        if let Some(execute) = keybinds.execute {
+            self.keybinds.execute = execute;
+        }
+        if let Some(exit) = keybinds.exit {
+            self.keybinds.exit = exit;
+        }
+        if let Some(sort) = keybinds.sort {
+            self.keybinds.sort = sort;
+        }
+        if let Some(delete) = keybinds.delete {
+            self.keybinds.delete = delete;
+        }
+        if let Some(filter) = keybinds.filter {
+            self.keybinds.filter = filter;
+        }
+        if let Some(up) = keybinds.up {
+            self.keybinds.up = up;
+        }
+        if let Some(down) = keybinds.down {
+            self.keybinds.down = down;
+        }
+
         let colors = file_config.colors;
         apply_color(&colors.menubar.bg, &mut self.colors.menubar_bg);
         apply_color(&colors.menubar.fg, &mut self.colors.menubar_fg);
@@ -726,6 +755,40 @@ mod tests {
         assert_eq!(settings.prompt, "$");
         assert_eq!(settings.colors.menubar_bg, Color::Blue);
         assert!(matches!(settings.result_sort, ResultSort::Rank));
+    }
+
+    #[test]
+    fn apply_config_overrides_keybinds() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let mut settings = Settings::default();
+        settings.apply_config(config(
+            r#"
+            [keybinds]
+            edit = { key = "e", modifiers = ["ctrl"] }
+            execute = { key = "enter", modifiers = ["alt"] }
+            "#,
+        ));
+
+        assert!(
+            settings
+                .keybinds
+                .edit
+                .matches(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL))
+        );
+        assert!(
+            settings
+                .keybinds
+                .execute
+                .matches(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT))
+        );
+        // Bindings that are not in the file keep their defaults.
+        assert!(
+            settings
+                .keybinds
+                .exit
+                .matches(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))
+        );
     }
 
     #[test]

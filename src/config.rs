@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::keybind::Keybind;
 use crate::settings::{InterfaceView, KeyScheme, ResultFilter, ResultSort};
 
 /// Contents of `config.toml`.
@@ -17,7 +18,22 @@ pub struct FileConfig {
     pub history: HistoryConfig,
     pub search: SearchConfig,
     pub interface: InterfaceConfig,
+    pub keybinds: KeybindsConfig,
     pub colors: ColorsConfig,
+}
+
+/// Bindings for the Emacs key scheme. The Vim scheme keeps fixed bindings.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct KeybindsConfig {
+    pub edit: Option<Keybind>,
+    pub execute: Option<Keybind>,
+    pub exit: Option<Keybind>,
+    pub sort: Option<Keybind>,
+    pub delete: Option<Keybind>,
+    pub filter: Option<Keybind>,
+    pub up: Option<Keybind>,
+    pub down: Option<Keybind>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -172,6 +188,38 @@ mod tests {
         assert_eq!(config.search.results, None);
         assert_eq!(config.interface.prompt, None);
         assert_eq!(config.colors.menubar.bg, None);
+    }
+
+    #[test]
+    fn parses_keybinds() {
+        let config = FileConfig::parse(
+            r#"
+            [keybinds]
+            edit = { key = "tab" }
+            execute = { key = "enter", modifiers = ["ctrl", "shift"] }
+            "#,
+        )
+        .unwrap();
+
+        let edit = config.keybinds.edit.unwrap();
+        assert_eq!(edit.code, crossterm::event::KeyCode::Tab);
+        assert_eq!(edit.modifiers, crossterm::event::KeyModifiers::NONE);
+
+        let execute = config.keybinds.execute.unwrap();
+        assert_eq!(execute.code, crossterm::event::KeyCode::Enter);
+        assert_eq!(
+            execute.modifiers,
+            crossterm::event::KeyModifiers::CONTROL | crossterm::event::KeyModifiers::SHIFT
+        );
+
+        assert!(config.keybinds.filter.is_none());
+    }
+
+    #[test]
+    fn rejects_unknown_keybind_keys() {
+        let err = FileConfig::parse("[keybinds]\nedit = { key = \"nope\" }").unwrap_err();
+
+        assert!(err.to_string().contains("nope"), "{err}");
     }
 
     #[test]

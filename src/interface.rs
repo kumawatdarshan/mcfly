@@ -4,6 +4,7 @@ use crate::history::History;
 use crate::fixed_length_grapheme_string::FixedLengthGraphemeString;
 use crate::history::Command;
 use crate::history_cleaner;
+use crate::keybind::Keybind;
 use crate::settings::{InterfaceView, KeyScheme, ResultFilter};
 use crate::settings::{ResultSort, Settings};
 use chrono::{Duration, TimeZone, Utc};
@@ -52,12 +53,24 @@ pub enum MenuMode {
     ConfirmDelete,
 }
 
+/// Label for a key in the menubar: configured bindings for the Emacs scheme,
+/// fixed labels for the Vim scheme.
+fn key_label(interface: &Interface, keybind: &Keybind, vim_label: &str) -> String {
+    match interface.settings.key_scheme {
+        KeyScheme::Emacs => keybind.to_string(),
+        KeyScheme::Vim => String::from(vim_label),
+    }
+}
+
 impl MenuMode {
     fn text(&self, interface: &Interface) -> String {
         let mut menu_text = String::from("McFly");
         match *self {
             MenuMode::Normal => match interface.settings.key_scheme {
-                KeyScheme::Emacs => menu_text.push_str(" | ESC - Exit | "),
+                KeyScheme::Emacs => menu_text.push_str(&format!(
+                    " | {} - Exit | ",
+                    key_label(interface, &interface.settings.keybinds.exit, "ESC")
+                )),
                 KeyScheme::Vim => {
                     if interface.in_vim_insert_mode {
                         menu_text.push_str(" (Ins) | ESC - Cmd | ");
@@ -71,22 +84,30 @@ impl MenuMode {
             }
         }
 
+        let execute = key_label(interface, &interface.settings.keybinds.execute, "⏎");
+        let edit = key_label(interface, &interface.settings.keybinds.edit, "TAB");
+        let sort = key_label(interface, &interface.settings.keybinds.sort, "F1");
+        let delete = key_label(interface, &interface.settings.keybinds.delete, "F2");
+        let filter = key_label(interface, &interface.settings.keybinds.filter, "F3");
+
         if interface.settings.disable_run_command {
-            menu_text.push_str("⏎, TAB - Edit | ");
+            menu_text.push_str(&format!("{execute}, {edit} - Edit | "));
         } else {
-            menu_text.push_str("⏎ - Run | TAB - Edit | ");
+            menu_text.push_str(&format!("{execute} - Run | {edit} - Edit | "));
         }
 
         match interface.result_sort {
-            ResultSort::Rank => menu_text.push_str("F1 - Rank Sort | "),
-            ResultSort::LastRun => menu_text.push_str("F1 - Time Sort | "),
+            ResultSort::Rank => menu_text.push_str(&format!("{sort} - Rank Sort | ")),
+            ResultSort::LastRun => menu_text.push_str(&format!("{sort} - Time Sort | ")),
         }
 
-        menu_text.push_str("F2 - Delete | ");
+        menu_text.push_str(&format!("{delete} - Delete | "));
 
         match interface.result_filter {
-            ResultFilter::Global => menu_text.push_str("F3 - All Directories"),
-            ResultFilter::CurrentDirectory => menu_text.push_str("F3 - This Directory"),
+            ResultFilter::Global => menu_text.push_str(&format!("{filter} - All Directories")),
+            ResultFilter::CurrentDirectory => {
+                menu_text.push_str(&format!("{filter} - This Directory"))
+            }
         }
 
         menu_text
@@ -539,23 +560,13 @@ impl<'a> Interface<'a> {
             return false;
         }
         match event {
-            KeyEvent {
-                code: KeyCode::Enter | Char('\r' | '\n'),
-                ..
-            }
-            | KeyEvent {
-                modifiers: KeyModifiers::CONTROL,
-                code: Char('j'),
-                ..
-            } => {
+            event if self.settings.keybinds.execute.matches(event) => {
                 self.run = !self.settings.disable_run_command;
                 self.accept_selection();
                 return true;
             }
 
-            KeyEvent {
-                code: KeyCode::Tab, ..
-            } => {
+            event if self.settings.keybinds.edit.matches(event) => {
                 self.run = false;
                 self.accept_selection();
                 return true;
@@ -565,10 +576,13 @@ impl<'a> Interface<'a> {
                 modifiers: KeyModifiers::CONTROL,
                 code: Char('c' | 'g' | 'z' | 'r'),
                 ..
-            }
-            | KeyEvent {
-                code: KeyCode::Esc, ..
             } => {
+                self.run = false;
+                self.input.clear();
+                return true;
+            }
+
+            event if self.settings.keybinds.exit.matches(event) => {
                 self.run = false;
                 self.input.clear();
                 return true;
@@ -596,8 +610,6 @@ impl<'a> Interface<'a> {
                     self.input.delete(Move::BackwardWord);
                     self.refresh_matches(true);
                 }
-                Char('p') => self.move_selection(MoveSelection::Up),
-                Char('n') => self.move_selection(MoveSelection::Down),
                 Char('h') => {
                     self.input.delete(Move::Backward);
                     self.refresh_matches(true);
@@ -642,15 +654,13 @@ impl<'a> Interface<'a> {
                 ..
             } => self.input.move_cursor(Move::Forward),
 
-            KeyEvent {
-                code: KeyCode::Up | KeyCode::PageUp,
-                ..
-            } => self.move_selection(MoveSelection::Up),
+            event if self.settings.keybinds.up.matches(event) => {
+                self.move_selection(MoveSelection::Up)
+            }
 
-            KeyEvent {
-                code: KeyCode::Down | KeyCode::PageDown,
-                ..
-            } => self.move_selection(MoveSelection::Down),
+            event if self.settings.keybinds.down.matches(event) => {
+                self.move_selection(MoveSelection::Down)
+            }
 
             KeyEvent {
                 code: KeyCode::Backspace,
@@ -682,18 +692,12 @@ impl<'a> Interface<'a> {
                 self.refresh_matches(true);
             }
 
-            KeyEvent {
-                code: KeyCode::F(1),
-                ..
-            } => {
+            event if self.settings.keybinds.sort.matches(event) => {
                 self.switch_result_sort();
                 self.refresh_matches(true);
             }
 
-            KeyEvent {
-                code: KeyCode::F(2),
-                ..
-            } => {
+            event if self.settings.keybinds.delete.matches(event) => {
                 if !self.matches.is_empty() {
                     if self.settings.delete_without_confirm {
                         self.delete_selection();
@@ -703,10 +707,7 @@ impl<'a> Interface<'a> {
                 }
             }
 
-            KeyEvent {
-                code: KeyCode::F(3),
-                ..
-            } => {
+            event if self.settings.keybinds.filter.matches(event) => {
                 self.switch_result_filter();
                 self.refresh_matches(true);
             }

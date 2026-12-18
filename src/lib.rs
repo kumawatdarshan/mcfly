@@ -8,6 +8,7 @@ pub mod history;
 pub mod history_cleaner;
 pub mod init;
 pub mod interface;
+pub mod keybind;
 pub mod network;
 pub mod node;
 pub mod path_update_helpers;
