@@ -279,7 +279,7 @@ will dump all command prefixes with `cargo run` ran since *2023-09-12 09:15:30*.
 
 Settings are read from `config.toml`, which lives in `~/.mcfly/` if that directory exists, otherwise in the platform data directory: `$XDG_DATA_HOME/mcfly/` on Linux, `~/Library/Application Support/McFly/` on macOS, `%LOCALAPPDATA%\McFly\data\` on Windows.
 
-Every key is optional; anything left out keeps its built-in default. Command-line flags (for example `mcfly search --results 50`) override the config file for that invocation.
+Every key is optional; anything left out keeps its built-in default. Command-line flags (for example `mcfly search --results 50`) override the config file for that invocation. See [docs/CONFIG.md](docs/CONFIG.md) for the full reference.
 
 ### Example config.toml
 
@@ -317,6 +317,21 @@ light_mode = false
 disable_menu = false
 disable_run_command = false
 
+# Key bindings for the Emacs key scheme (the Vim scheme keeps its fixed bindings).
+# Each binding is a table with a `key` and optional `modifiers`
+# (ctrl, alt, shift, super; aliases: control, option, cmd, ...).
+[keybinds]
+edit    = { key = "tab" }
+execute = { key = "enter" }
+exit    = { key = "esc" }
+sort    = { key = "f1" }
+delete  = { key = "f2" }
+filter  = { key = "f3" }
+up      = { key = "up" }
+down    = { key = "down" }
+
+# For example: execute = { key = "enter", modifiers = ["ctrl"] }
+
 [colors.menubar]
 bg = "blue"
 fg = "white"
@@ -343,6 +358,8 @@ results_selection_hl = "grey"
 ```
 
 Color names follow the crossterm palette: `black`, `dark_grey`, `red`, `dark_red`, `green`, `dark_green`, `yellow`, `dark_yellow`, `blue`, `dark_blue`, `magenta`, `dark_magenta`, `cyan`, `dark_cyan`, `white`, `grey` and `reset` (case-insensitive).
+
+Key names are single characters (`"e"`, `"é"`) or one of `enter`, `tab`, `backtab`, `esc`, `backspace`, `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `space` and `f1`–`f12`.
 
 ### Migrating from environment variables
 
