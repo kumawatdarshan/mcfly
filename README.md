@@ -384,6 +384,8 @@ Environment variables are no longer read for settings; use the config file inste
 
 `MCFLY_HISTORY`, `MCFLY_SESSION_ID`, `MCFLY_HISTFILE` and `HISTFILE` are still set by the shell integration and are not part of the config file.
 
+To override the directory filter for a single invocation, pass `--results-filter <GLOBAL|CURRENT_DIRECTORY>` to `mcfly search`. The fish integration uses this to bind Up to the current directory and Ctrl-R to all directories.
+
 ### Database Location
 
 McFly stores its SQLite database in the standard location for the OS. On OS X, this is in `~/Library/Application Support/McFly`, on Linux it is in `$XDG_DATA_DIR/mcfly/history.db` (default would be `~/.local/share/mcfly/history.db`), and on Windows, it is `%LOCALAPPDATA%\McFly\data\history.db`. For legacy support, if `~/.mcfly/` exists, it is used instead.

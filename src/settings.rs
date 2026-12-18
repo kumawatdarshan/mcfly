@@ -342,6 +342,7 @@ impl Settings {
                 results,
                 fuzzy,
                 delete_without_confirm,
+                results_filter,
                 output_selection,
             } => {
                 settings.mode = Mode::Search;
@@ -354,6 +355,14 @@ impl Settings {
 
                 if let Some(fuzzy) = fuzzy {
                     settings.fuzzy = fuzzy;
+                }
+
+                if let Some(filter) = results_filter {
+                    use crate::cli::ResultsFilter::{CurrentDirectory, Global};
+                    settings.result_filter = match filter {
+                        Global => ResultFilter::Global,
+                        CurrentDirectory => ResultFilter::CurrentDirectory,
+                    };
                 }
 
                 settings.delete_without_confirm =

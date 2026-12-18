@@ -116,7 +116,7 @@ results_selection_hl = "grey"
 | `results` | integer (0-65535) | `30` | Maximum number of results shown. |
 | `fuzzy` | integer | `0` | Fuzzy-find results. `0` is off; higher numbers weight shorter/earlier matches more. The 2-5 range works well. |
 | `results_sort` | `"rank"` or `"last_run"` | `"rank"` | Initial result ordering. Toggle in the UI. |
-| `results_filter` | `"global"` or `"current_directory"` | `"global"` | Initial directory filter. Toggle with the `filter` key in the UI. |
+| `results_filter` | `"global"` or `"current_directory"` | `"global"` | Initial directory filter. Toggle with the `filter` key in the UI, or override per invocation with `mcfly search --results-filter`. |
 | `delete_without_confirm` | bool | `false` | Skip the confirmation when deleting an entry. |
 
 ### `[interface]`

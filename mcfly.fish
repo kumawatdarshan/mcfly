@@ -46,13 +46,14 @@ if test "$__MCFLY_LOADED" != "loaded"
     end
 
     # Set up key binding functions.
+    # Extra arguments are forwarded to `mcfly search` (e.g. --results-filter).
     function __mcfly-history-widget -d "Search command history with McFly"
       set tmpdir $TMPDIR
       if test -z "$tmpdir"
         set tmpdir /tmp
       end
       set -l mcfly_output (mktemp "$tmpdir/mcfly.output.XXXXXXXX")
-      eval $__MCFLY_CMD search -o '$mcfly_output' -- (commandline | string escape)
+      eval $__MCFLY_CMD search -o '$mcfly_output' $argv -- (commandline | string escape)
 
       # Interpret commandline/run requests from McFly
       set -l mode; set -l commandline
@@ -72,10 +73,22 @@ if test "$__MCFLY_LOADED" != "loaded"
       commandline -f repaint
     end
 
+    # Reopen history scoped to the current directory (Up) or across all
+    # directories (Ctrl-R).
+    function __mcfly-search-directory -d "Search McFly history in the current directory"
+      __mcfly-history-widget --results-filter current_directory
+    end
+
+    function __mcfly-search-all -d "Search McFly history across all directories"
+      __mcfly-history-widget --results-filter global
+    end
+
     function mcfly_key_bindings -d "Default key bindings for McFly"
-       bind \cr __mcfly-history-widget
+       bind \cr __mcfly-search-all
+       bind up __mcfly-search-directory
        if bind -M insert >/dev/null 2>&1
-         bind -M insert \cr __mcfly-history-widget
+         bind -M insert \cr __mcfly-search-all
+         bind -M insert up __mcfly-search-directory
        end
     end
 

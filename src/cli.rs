@@ -82,6 +82,10 @@ pub enum SubCommand {
         #[arg(long = "delete_without_confirm")]
         delete_without_confirm: bool,
 
+        /// Start with results limited to the current directory (default: from config)
+        #[arg(long = "results-filter", value_enum, ignore_case = true)]
+        results_filter: Option<ResultsFilter>,
+
         /// Write results to file, including selection mode, new commandline, and any shell-specific requests
         #[arg(value_name = "PATH", short, long)]
         output_selection: Option<String>,
@@ -205,6 +209,13 @@ pub enum InitMode {
     Powershell,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+#[value(rename_all = "screamingsnake")]
+pub enum ResultsFilter {
+    Global,
+    CurrentDirectory,
+}
+
 #[derive(Debug, Clone, Copy, ValueEnum, Default)]
 #[value(rename_all = "UPPER")]
 pub enum SortOrder {
@@ -237,5 +248,42 @@ impl SortOrder {
             Self::Asc => "ASC",
             Self::Desc => "DESC",
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn search_results_filter(args: &[&str]) -> Option<ResultsFilter> {
+        let cli = Cli::try_parse_from(args).unwrap();
+        match cli.command {
+            SubCommand::Search { results_filter, .. } => results_filter,
+            _ => panic!("expected the search subcommand"),
+        }
+    }
+
+    #[test]
+    fn search_accepts_a_results_filter() {
+        let filter = search_results_filter(&[
+            "mcfly",
+            "search",
+            "--results-filter",
+            "current_directory",
+        ]);
+
+        assert!(matches!(filter, Some(ResultsFilter::CurrentDirectory)));
+    }
+
+    #[test]
+    fn results_filter_is_case_insensitive() {
+        let filter = search_results_filter(&["mcfly", "search", "--results-filter", "GLOBAL"]);
+
+        assert!(matches!(filter, Some(ResultsFilter::Global)));
+    }
+
+    #[test]
+    fn results_filter_is_optional() {
+        assert!(search_results_filter(&["mcfly", "search"]).is_none());
     }
 }
