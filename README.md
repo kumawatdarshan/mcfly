@@ -276,229 +276,100 @@ mcfly dump -r '^cargo run' --since '2023-09-12 09:15:30'
 will dump all command prefixes with `cargo run` ran since *2023-09-12 09:15:30*.
 
 ## Settings
-A number of settings can be set via environment variables. To set a setting you should add the following snippets to your `~/.bashrc` / `~/.zshrc` / `~/.config/fish/config.fish`.
 
-[Color settings](https://github.com/cantino/mcfly/blob/b54adb65e1567887fe430188324c09553431eb7c/src/settings.rs#L508) can be set in a config file, which will be in `~/.mcfly` if it exists, otherwise in `$XDG_DATA_DIR/mcfly`. On MacOS, this would be `~/Library/Application Support/McFly/config.toml`.
+Settings are read from `config.toml`, which lives in `~/.mcfly/` if that directory exists, otherwise in the platform data directory: `$XDG_DATA_HOME/mcfly/` on Linux, `~/Library/Application Support/McFly/` on macOS, `%LOCALAPPDATA%\McFly\data\` on Windows.
 
-### Light Mode
-To swap the color scheme for use in a light terminal, set the environment variable `MCFLY_LIGHT`.
+Every key is optional; anything left out keeps its built-in default. Command-line flags (for example `mcfly search --results 50`) override the config file for that invocation.
 
-bash / zsh:
-```bash
-export MCFLY_LIGHT=TRUE
+### Example config.toml
+
+```toml
+[general]
+debug = false
+
+[history]
+# Only consider the latest N history entries when searching. Useful with a very
+# large history database if McFly launches slowly. Unset means no limit.
+# limit = 10000
+# Regular expression of commands that should never be recorded.
+ignore_pattern = ""
+
+[search]
+# Maximum number of results shown.
+results = 30
+# Fuzzy-find results. 0 is off; higher numbers weight shorter/earlier matches
+# more. Values in the 2-5 range work well.
+fuzzy = 0
+# "rank" or "last_run"
+results_sort = "rank"
+# "global" or "current_directory" (the filter can still be toggled with F3)
+results_filter = "global"
+delete_without_confirm = false
+
+[interface]
+# "top" or "bottom"
+view = "top"
+# "emacs" or "vim"
+key_scheme = "emacs"
+# Exactly one character.
+prompt = "$"
+light_mode = false
+disable_menu = false
+disable_run_command = false
+
+[colors.menubar]
+bg = "blue"
+fg = "white"
+
+[colors.darkmode]
+prompt = "white"
+timing = "blue"
+results_fg = "white"
+results_bg = "black"
+results_hl = "blue"
+results_selection_fg = "black"
+results_selection_bg = "dark_grey"
+results_selection_hl = "dark_green"
+
+[colors.lightmode]
+prompt = "black"
+timing = "dark_blue"
+results_fg = "black"
+results_bg = "white"
+results_hl = "blue"
+results_selection_fg = "white"
+results_selection_bg = "dark_grey"
+results_selection_hl = "grey"
 ```
 
-fish:
-```bash
-set -gx MCFLY_LIGHT TRUE
-```
+Color names follow the crossterm palette: `black`, `dark_grey`, `red`, `dark_red`, `green`, `dark_green`, `yellow`, `dark_yellow`, `blue`, `dark_blue`, `magenta`, `dark_magenta`, `cyan`, `dark_cyan`, `white`, `grey` and `reset` (case-insensitive).
 
-powershell:
-```powershell
-$env:MCFLY_LIGHT = "TRUE"
-```
+### Migrating from environment variables
 
-Tip: on macOS you can use the following snippet for color scheme to be configured based on system-wide settings:
+Environment variables are no longer read for settings; use the config file instead.
 
-bash / zsh:
-```bash
-if [[ "$(defaults read -g AppleInterfaceStyle 2&>/dev/null)" != "Dark" ]]; then
-    export MCFLY_LIGHT=TRUE
-fi
-```
+| Old environment variable | New config key |
+|---|---|
+| `MCFLY_LIGHT` | `interface.light_mode` |
+| `MCFLY_KEY_SCHEME` | `interface.key_scheme` |
+| `MCFLY_FUZZY` | `search.fuzzy` |
+| `MCFLY_RESULTS` | `search.results` |
+| `MCFLY_DELETE_WITHOUT_CONFIRM` | `search.delete_without_confirm` |
+| `MCFLY_INTERFACE_VIEW` | `interface.view` |
+| `MCFLY_DISABLE_MENU` | `interface.disable_menu` |
+| `MCFLY_DISABLE_RUN_COMMAND` | `interface.disable_run_command` |
+| `MCFLY_RESULTS_SORT` | `search.results_sort` |
+| `MCFLY_RESULTS_FILTER` | `search.results_filter` |
+| `MCFLY_PROMPT` | `interface.prompt` |
+| `MCFLY_IGNORE_PATTERN` | `history.ignore_pattern` |
+| `MCFLY_HISTORY_LIMIT` | `history.limit` |
+| `MCFLY_DEBUG` | `general.debug` |
 
-### VIM Key Scheme
-By default Mcfly uses an `emacs` inspired key scheme. If you would like to switch to the `vim` inspired key scheme, set the environment variable `MCFLY_KEY_SCHEME`.
-
-bash / zsh:
-```bash
-export MCFLY_KEY_SCHEME=vim
-```
-
-fish:
-```bash
-set -gx MCFLY_KEY_SCHEME vim
-```
-
-powershell:
-```powershell
-$env:MCFLY_KEY_SCHEME="vim"
-```
-
-### Fuzzy Searching
-To enable fuzzy searching, set `MCFLY_FUZZY` to an integer. 0 is off; higher numbers weight toward shorter matches. Values in the 2-5 range get good results so far; try a few and [report what works best for you](https://github.com/cantino/mcfly/issues/183)!
-
-bash / zsh:
-```bash
-export MCFLY_FUZZY=2
-```
-
-fish:
-```bash
-set -gx MCFLY_FUZZY 2
-```
-
-powershell:
-```powershell
-$env:MCFLY_FUZZY=2
-```
-
-### Results Count
-To change the maximum number of results shown, set `MCFLY_RESULTS` (default: 30).
-
-bash / zsh:
-```bash
-export MCFLY_RESULTS=50
-```
-
-fish:
-```bash
-set -gx MCFLY_RESULTS 50
-```
-
-powershell:
-```powershell
-$env:MCFLY_RESULTS=50
-```
-
-### Delete without confirmation
-To delete without confirmation, set `MCFLY_DELETE_WITHOUT_CONFIRM` to true.
-
-bash / zsh:
-```bash
-export MCFLY_DELETE_WITHOUT_CONFIRM=true
-```
-
-fish:
-```bash
-set -gx MCFLY_DELETE_WITHOUT_CONFIRM true
-```
-
-powershell:
-```powershell
-$env:MCFLY_DELETE_WITHOUT_CONFIRM="true"
-```
-
-### Interface view
-To change interface view, set `MCFLY_INTERFACE_VIEW` (default: `TOP`).
-Available options: `TOP` and `BOTTOM`
-
-bash / zsh:
-```bash
-export MCFLY_INTERFACE_VIEW=BOTTOM
-```
-
-fish:
-```bash
-set -gx MCFLY_INTERFACE_VIEW BOTTOM
-```
-
-powershell:
-```powershell
-$env:MCFLY_INTERFACE_VIEW="BOTTOM"
-```
-
-### Disable menu interface
-To disable the menu interface, set the environment variable `MCFLY_DISABLE_MENU`.
-
-bash / zsh:
-```bash
-export MCFLY_DISABLE_MENU=TRUE
-```
-
-fish:
-```bash
-set -gx MCFLY_DISABLE_MENU TRUE
-```
-
-powershell:
-```powershell
-$env:MCFLY_DISABLE_MENU=true
- ```
-
-### Results sorting
-To change the sorting of results shown, set `MCFLY_RESULTS_SORT` (default: RANK).
-Possible values `RANK` and `LAST_RUN`
-
-bash / zsh:
-```bash
-export MCFLY_RESULTS_SORT=LAST_RUN
-```
-
-fish:
-```bash
-set -gx MCFLY_RESULTS_SORT LAST_RUN
-```
-
-powershell:
-```powershell
-$env:MCFLY_RESULTS_SORT="LAST_RUN"
- ```
-
-### Results filtering
-By default McFly searches the history of all directories. To start with results limited to the current directory instead, set `MCFLY_RESULTS_FILTER` (default: `GLOBAL`).
-Possible values `GLOBAL` and `CURRENT_DIRECTORY`. You can still toggle the filter while searching with `F3`.
-
-bash / zsh:
-```bash
-export MCFLY_RESULTS_FILTER=CURRENT_DIRECTORY
-```
-
-fish:
-```bash
-set -gx MCFLY_RESULTS_FILTER CURRENT_DIRECTORY
-```
-
-powershell:
-```powershell
-$env:MCFLY_RESULTS_FILTER="CURRENT_DIRECTORY"
- ```
-
-### Custom Prompt
-To change the prompt, set `MCFLY_PROMPT` (default: `$`).
-
-bash / zsh:
-```bash
-export MCFLY_PROMPT="❯"
-```
-
-fish:
-```bash
-set -gx MCFLY_PROMPT "❯"
-```
-
-powershell:
-```powershell
-$env:MCFLY_PROMPT=">"
- ```
-
-Note that only single-character-prompts are allowed. setting `MCFLY_PROMPT` to `"<str>"` will reset it to the default prompt.
-
-### Ignoring commands
-McFly already skips a few noisy commands (like `ls`, `cd`, and `pwd`) as well as anything you run with a leading space. To skip more, set `MCFLY_IGNORE_PATTERN` to a regular expression. Commands matching it will not be recorded. The pattern is unanchored, so add `^` if you want to match from the start of the command.
-
-bash / zsh:
-```bash
-export MCFLY_IGNORE_PATTERN="^(kubectl|helm) |password"
-```
-
-fish:
-```bash
-set -gx MCFLY_IGNORE_PATTERN "^(kubectl|helm) |password"
-```
-
-powershell:
-```powershell
-$env:MCFLY_IGNORE_PATTERN="^(kubectl|helm) |password"
-```
+`MCFLY_HISTORY`, `MCFLY_SESSION_ID`, `MCFLY_HISTFILE` and `HISTFILE` are still set by the shell integration and are not part of the config file.
 
 ### Database Location
 
 McFly stores its SQLite database in the standard location for the OS. On OS X, this is in `~/Library/Application Support/McFly`, on Linux it is in `$XDG_DATA_DIR/mcfly/history.db` (default would be `~/.local/share/mcfly/history.db`), and on Windows, it is `%LOCALAPPDATA%\McFly\data\history.db`. For legacy support, if `~/.mcfly/` exists, it is used instead.
-
-### Slow startup
-
-If you have a very large history database and you notice that McFly launches slowly, you can set `MCFLY_HISTORY_LIMIT` to something like 10000 to limit how many records are considered when searching. In this example, McFly would search only the latest 10,000 entries.
 
 ### Bash TIOCSTI
 

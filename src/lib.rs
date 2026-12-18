@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod command_input;
+pub mod config;
 pub mod dumper;
 pub mod fake_typer;
 pub mod fixed_length_grapheme_string;

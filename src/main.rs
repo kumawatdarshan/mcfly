@@ -109,9 +109,7 @@ fn handle_stats(settings: &Settings) {
 }
 
 fn main() {
-    let mut settings = Settings::parse_args();
-
-    settings.load_config();
+    let settings = Settings::parse_args();
 
     match settings.mode {
         Mode::Add => {

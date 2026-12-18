@@ -1,16 +1,14 @@
 use crate::cli::{Cli, DumpFormat, SortOrder, SubCommand};
+use crate::config::FileConfig;
 use crate::shell_history;
 use crate::time::parse_timestamp;
 use clap::Parser;
-use config::Source;
-use config::Value;
 use crossterm::style::Color;
 use directories_next::{ProjectDirs, UserDirs};
 use regex::Regex;
-use std::collections::HashMap;
+use serde::Deserialize;
 use std::env;
 use std::path::PathBuf;
-use std::str::FromStr;
 use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
@@ -25,7 +23,8 @@ pub enum Mode {
     Stats,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum KeyScheme {
     Emacs,
     Vim,
@@ -39,19 +38,22 @@ pub enum InitMode {
     Powershell,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum InterfaceView {
     Top,
     Bottom,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ResultSort {
     Rank,
     LastRun,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ResultFilter {
     Global,
     CurrentDirectory,
@@ -237,51 +239,9 @@ impl Settings {
             ..Default::default()
         };
 
-        settings.debug = cli.debug || is_env_var_truthy("MCFLY_DEBUG");
-        settings.limit = env::var("MCFLY_HISTORY_LIMIT")
-            .ok()
-            .and_then(|o| o.parse::<i64>().ok());
+        settings.load_config();
 
-        settings.interface_view = match env::var("MCFLY_INTERFACE_VIEW") {
-            Ok(val) => match val.to_uppercase().as_str() {
-                "TOP" => InterfaceView::Top,
-                "BOTTOM" => InterfaceView::Bottom,
-                _ => InterfaceView::Top,
-            },
-            _ => InterfaceView::Top,
-        };
-
-        settings.result_sort = match env::var("MCFLY_RESULTS_SORT") {
-            Ok(val) => match val.to_uppercase().as_str() {
-                "RANK" => ResultSort::Rank,
-                "LAST_RUN" => ResultSort::LastRun,
-                _ => ResultSort::Rank,
-            },
-            _ => ResultSort::Rank,
-        };
-
-        settings.result_filter = match env::var("MCFLY_RESULTS_FILTER") {
-            Ok(val) => match val.to_uppercase().as_str() {
-                "GLOBAL" => ResultFilter::Global,
-                "CURRENT_DIRECTORY" => ResultFilter::CurrentDirectory,
-                _ => ResultFilter::Global,
-            },
-            _ => ResultFilter::Global,
-        };
-
-        settings.commands_to_ignore = match env::var("MCFLY_IGNORE_PATTERN") {
-            Ok(val) if !val.is_empty() => match Regex::new(&val) {
-                Ok(re) => Some(re),
-                Err(err) => {
-                    // A bad pattern shouldn't stop commands from being recorded, so warn and carry on.
-                    eprintln!(
-                        "McFly error: MCFLY_IGNORE_PATTERN is not a valid regular expression ({err})"
-                    );
-                    None
-                }
-            },
-            _ => None,
-        };
+        settings.debug = cli.debug || settings.debug;
 
         settings.session_id = cli.session_id.unwrap_or_else(||
             env::var("MCFLY_SESSION_ID")
@@ -385,22 +345,8 @@ impl Settings {
 
                 settings.dir = directory.unwrap_or_else(pwd);
 
-                if let Ok(results) = env::var("MCFLY_RESULTS")
-                    && let Ok(results) = u16::from_str(&results)
-                {
-                    settings.results = results;
-                }
-
                 if let Some(results) = results {
                     settings.results = results;
-                }
-
-                if let Ok(fuzzy) = env::var("MCFLY_FUZZY") {
-                    if let Ok(fuzzy) = i16::from_str(&fuzzy) {
-                        settings.fuzzy = fuzzy;
-                    } else if fuzzy.to_lowercase() != "false" {
-                        settings.fuzzy = 2;
-                    }
                 }
 
                 if let Some(fuzzy) = fuzzy {
@@ -408,7 +354,7 @@ impl Settings {
                 }
 
                 settings.delete_without_confirm =
-                    delete_without_confirm || is_env_var_truthy("MCFLY_DELETE_WITHOUT_CONFIRM");
+                    delete_without_confirm || settings.delete_without_confirm;
 
                 settings.output_selection = output_selection;
 
@@ -491,185 +437,141 @@ impl Settings {
             }
         }
 
-        settings.lightmode = is_env_var_truthy("MCFLY_LIGHT");
-
-        settings.disable_menu = is_env_var_truthy("MCFLY_DISABLE_MENU");
-
-        settings.disable_run_command = is_env_var_truthy("MCFLY_DISABLE_RUN_COMMAND");
-
-        settings.key_scheme = match env::var("MCFLY_KEY_SCHEME").as_ref().map(String::as_ref) {
-            Ok("vim") => KeyScheme::Vim,
-            _ => KeyScheme::Emacs,
-        };
-
-        if let Ok(prompt) = env::var("MCFLY_PROMPT")
-            && prompt.chars().count() == 1
-        {
-            settings.prompt = prompt;
-        }
-
         settings
     }
 
-    pub fn load_config(&mut self) {
+    /// Apply `config.toml` on top of the built-in defaults. Called before the
+    /// command-line flags are applied, so flags always win over the file.
+    fn load_config(&mut self) {
         let config_path = Settings::mcfly_config_path();
-        if config_path.exists() {
-            let config = config::File::from(config_path);
-            if let Ok(config_map) = config.collect() {
-                self.merge_config(config_map);
-            }
-        };
+        if !config_path.exists() {
+            return;
+        }
+
+        match FileConfig::from_path(&config_path) {
+            Ok(file_config) => self.apply_config(file_config),
+            Err(err) => eprintln!(
+                "McFly error: unable to parse config file {} ({err})",
+                config_path.display()
+            ),
+        }
     }
 
-    pub fn merge_config(&mut self, config_map: HashMap<String, Value>) {
-        let color_config = config_map.get("colors");
+    fn apply_config(&mut self, file_config: FileConfig) {
+        if let Some(debug) = file_config.general.debug {
+            self.debug = debug;
+        }
 
-        let menubar_config = color_config
-            .and_then(|v| v.clone().into_table().ok())
-            .and_then(|v| v.get("menubar").and_then(|v| v.clone().into_table().ok()));
+        if let Some(limit) = file_config.history.limit {
+            self.limit = Some(limit);
+        }
 
-        if let Some(menubar_config) = menubar_config {
-            if let Some(menubar_bg) = menubar_config
-                .get("bg")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.menubar_bg = menubar_bg;
-            }
-            if let Some(menubar_fg) = menubar_config
-                .get("fg")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.menubar_fg = menubar_fg;
+        if let Some(pattern) = file_config.history.ignore_pattern.as_deref()
+            && !pattern.is_empty()
+        {
+            // A bad pattern shouldn't stop commands from being recorded, so warn and carry on.
+            match Regex::new(pattern) {
+                Ok(regex) => self.commands_to_ignore = Some(regex),
+                Err(err) => eprintln!(
+                    "McFly error: `history.ignore_pattern` is not a valid regular expression ({err})"
+                ),
             }
         }
 
-        let darkmode_config = color_config
-            .and_then(|v| v.clone().into_table().ok())
-            .and_then(|v| v.get("darkmode").and_then(|v| v.clone().into_table().ok()));
-
-        if let Some(darkmode_config) = darkmode_config {
-            if let Some(prompt) = darkmode_config
-                .get("prompt")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.darkmode_colors.prompt = prompt;
-            }
-            if let Some(timing) = darkmode_config
-                .get("timing")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.darkmode_colors.timing = timing;
-            }
-            if let Some(results_fg) = darkmode_config
-                .get("results_fg")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.darkmode_colors.results_fg = results_fg;
-            }
-            if let Some(results_bg) = darkmode_config
-                .get("results_bg")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.darkmode_colors.results_bg = results_bg;
-            }
-            if let Some(results_hl) = darkmode_config
-                .get("results_hl")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.darkmode_colors.results_hl = results_hl;
-            }
-            if let Some(results_selection_fg) = darkmode_config
-                .get("results_selection_fg")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.darkmode_colors.results_selection_fg = results_selection_fg;
-            }
-            if let Some(results_selection_bg) = darkmode_config
-                .get("results_selection_bg")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.darkmode_colors.results_selection_bg = results_selection_bg;
-            }
-            if let Some(results_selection_hl) = darkmode_config
-                .get("results_selection_hl")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.darkmode_colors.results_selection_hl = results_selection_hl;
-            }
+        if let Some(results) = file_config.search.results {
+            self.results = results;
+        }
+        if let Some(fuzzy) = file_config.search.fuzzy {
+            self.fuzzy = fuzzy;
+        }
+        if let Some(sort) = file_config.search.results_sort {
+            self.result_sort = sort;
+        }
+        if let Some(filter) = file_config.search.results_filter {
+            self.result_filter = filter;
+        }
+        if let Some(delete_without_confirm) = file_config.search.delete_without_confirm {
+            self.delete_without_confirm = delete_without_confirm;
         }
 
-        let lightmode_config = color_config
-            .and_then(|v| v.clone().into_table().ok())
-            .and_then(|v| v.get("lightmode").and_then(|v| v.clone().into_table().ok()));
-
-        if let Some(lightmode_config) = lightmode_config {
-            if let Some(prompt) = lightmode_config
-                .get("prompt")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.lightmode_colors.prompt = prompt;
-            }
-            if let Some(timing) = lightmode_config
-                .get("timing")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.lightmode_colors.timing = timing;
-            }
-            if let Some(results_fg) = lightmode_config
-                .get("results_fg")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.lightmode_colors.results_fg = results_fg;
-            }
-            if let Some(results_bg) = lightmode_config
-                .get("results_bg")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.lightmode_colors.results_bg = results_bg;
-            }
-            if let Some(results_hl) = lightmode_config
-                .get("results_hl")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.lightmode_colors.results_hl = results_hl;
-            }
-            if let Some(results_selection_fg) = lightmode_config
-                .get("results_selection_fg")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.lightmode_colors.results_selection_fg = results_selection_fg;
-            }
-            if let Some(results_selection_bg) = lightmode_config
-                .get("results_selection_bg")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.lightmode_colors.results_selection_bg = results_selection_bg;
-            }
-            if let Some(results_selection_hl) = lightmode_config
-                .get("results_selection_hl")
-                .and_then(|v| v.clone().into_string().ok())
-                .and_then(|v| Color::from_str(v.as_str()).ok())
-            {
-                self.colors.lightmode_colors.results_selection_hl = results_selection_hl;
+        if let Some(view) = file_config.interface.view {
+            self.interface_view = view;
+        }
+        if let Some(key_scheme) = file_config.interface.key_scheme {
+            self.key_scheme = key_scheme;
+        }
+        if let Some(prompt) = file_config.interface.prompt {
+            if prompt.chars().count() == 1 {
+                self.prompt = prompt;
+            } else {
+                eprintln!("McFly error: `interface.prompt` must be exactly one character");
             }
         }
+        if let Some(light_mode) = file_config.interface.light_mode {
+            self.lightmode = light_mode;
+        }
+        if let Some(disable_menu) = file_config.interface.disable_menu {
+            self.disable_menu = disable_menu;
+        }
+        if let Some(disable_run_command) = file_config.interface.disable_run_command {
+            self.disable_run_command = disable_run_command;
+        }
+
+        let colors = file_config.colors;
+        apply_color(&colors.menubar.bg, &mut self.colors.menubar_bg);
+        apply_color(&colors.menubar.fg, &mut self.colors.menubar_fg);
+        apply_color(&colors.darkmode.prompt, &mut self.colors.darkmode_colors.prompt);
+        apply_color(&colors.darkmode.timing, &mut self.colors.darkmode_colors.timing);
+        apply_color(
+            &colors.darkmode.results_fg,
+            &mut self.colors.darkmode_colors.results_fg,
+        );
+        apply_color(
+            &colors.darkmode.results_bg,
+            &mut self.colors.darkmode_colors.results_bg,
+        );
+        apply_color(
+            &colors.darkmode.results_hl,
+            &mut self.colors.darkmode_colors.results_hl,
+        );
+        apply_color(
+            &colors.darkmode.results_selection_fg,
+            &mut self.colors.darkmode_colors.results_selection_fg,
+        );
+        apply_color(
+            &colors.darkmode.results_selection_bg,
+            &mut self.colors.darkmode_colors.results_selection_bg,
+        );
+        apply_color(
+            &colors.darkmode.results_selection_hl,
+            &mut self.colors.darkmode_colors.results_selection_hl,
+        );
+        apply_color(&colors.lightmode.prompt, &mut self.colors.lightmode_colors.prompt);
+        apply_color(&colors.lightmode.timing, &mut self.colors.lightmode_colors.timing);
+        apply_color(
+            &colors.lightmode.results_fg,
+            &mut self.colors.lightmode_colors.results_fg,
+        );
+        apply_color(
+            &colors.lightmode.results_bg,
+            &mut self.colors.lightmode_colors.results_bg,
+        );
+        apply_color(
+            &colors.lightmode.results_hl,
+            &mut self.colors.lightmode_colors.results_hl,
+        );
+        apply_color(
+            &colors.lightmode.results_selection_fg,
+            &mut self.colors.lightmode_colors.results_selection_fg,
+        );
+        apply_color(
+            &colors.lightmode.results_selection_bg,
+            &mut self.colors.lightmode_colors.results_selection_bg,
+        );
+        apply_color(
+            &colors.lightmode.results_selection_hl,
+            &mut self.colors.lightmode_colors.results_selection_hl,
+        );
     }
 
     // Use ~/.mcfly only if it already exists, otherwise create 'mcfly' folder in XDG_CACHE_DIR
@@ -738,17 +640,13 @@ pub fn pwd() -> String {
         .to_string()
 }
 
-fn is_env_var_truthy(name: &str) -> bool {
-    match env::var(name) {
-        Ok(val) => {
-            val != "F"
-                && val != "f"
-                && val != "false"
-                && val != "False"
-                && val != "FALSE"
-                && val != "0"
+/// Overwrite `target` when the config file provides a color name.
+fn apply_color(value: &Option<String>, target: &mut Color) {
+    if let Some(raw) = value {
+        match Color::try_from(raw.as_str()) {
+            Ok(color) => *target = color,
+            Err(()) => eprintln!("McFly error: unknown color `{raw}`"),
         }
-        Err(_) => false,
     }
 }
 
@@ -758,5 +656,91 @@ impl TimeRange {
     #[must_use]
     pub fn is_full(&self) -> bool {
         self.since.is_none() && self.before.is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config(contents: &str) -> FileConfig {
+        FileConfig::parse(contents).unwrap()
+    }
+
+    #[test]
+    fn apply_config_overrides_defaults() {
+        let mut settings = Settings::default();
+        settings.apply_config(config(
+            r#"
+            [history]
+            limit = 10000
+
+            [search]
+            results = 50
+            fuzzy = 2
+            results_sort = "last_run"
+            results_filter = "current_directory"
+            delete_without_confirm = true
+
+            [interface]
+            view = "bottom"
+            key_scheme = "vim"
+            prompt = "❯"
+            light_mode = true
+            disable_menu = true
+            disable_run_command = true
+
+            [colors.menubar]
+            bg = "red"
+            fg = "black"
+
+            [colors.darkmode]
+            prompt = "dark_green"
+            "#,
+        ));
+
+        assert_eq!(settings.limit, Some(10000));
+        assert_eq!(settings.results, 50);
+        assert_eq!(settings.fuzzy, 2);
+        assert_eq!(settings.result_sort, ResultSort::LastRun);
+        assert_eq!(settings.result_filter, ResultFilter::CurrentDirectory);
+        assert!(settings.delete_without_confirm);
+        assert!(matches!(settings.interface_view, InterfaceView::Bottom));
+        assert!(matches!(settings.key_scheme, KeyScheme::Vim));
+        assert_eq!(settings.prompt, "❯");
+        assert!(settings.lightmode);
+        assert!(settings.disable_menu);
+        assert!(settings.disable_run_command);
+        assert_eq!(settings.colors.menubar_bg, Color::Red);
+        assert_eq!(settings.colors.menubar_fg, Color::Black);
+        assert_eq!(settings.colors.darkmode_colors.prompt, Color::DarkGreen);
+    }
+
+    #[test]
+    fn apply_config_keeps_defaults_for_unset_values() {
+        let mut settings = Settings::default();
+        settings.apply_config(config(""));
+
+        assert_eq!(settings.limit, None);
+        assert_eq!(settings.results, 30);
+        assert_eq!(settings.prompt, "$");
+        assert_eq!(settings.colors.menubar_bg, Color::Blue);
+        assert!(matches!(settings.result_sort, ResultSort::Rank));
+    }
+
+    #[test]
+    fn invalid_prompt_falls_back_to_default() {
+        let mut settings = Settings::default();
+        settings.apply_config(config("[interface]\nprompt = \"ab\""));
+
+        assert_eq!(settings.prompt, "$");
+    }
+
+    #[test]
+    fn invalid_ignore_pattern_does_not_panic() {
+        let mut settings = Settings::default();
+        settings.apply_config(config("[history]\nignore_pattern = \"(\""));
+
+        assert!(settings.commands_to_ignore.is_none());
     }
 }

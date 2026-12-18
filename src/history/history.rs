@@ -93,7 +93,7 @@ const IGNORED_COMMANDS: [&str; 7] = [
 ];
 
 /// Returns true if `command` should never be recorded, either because of a built-in rule or because
-/// it matches the user's `MCFLY_IGNORE_PATTERN` pattern.
+/// it matches the user's `history.ignore_pattern` pattern.
 fn is_ignored_command(command: &str, commands_to_ignore: Option<&Regex>) -> bool {
     // Ignore empty commands.
     if command.is_empty() {
