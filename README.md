@@ -277,7 +277,7 @@ will dump all command prefixes with `cargo run` ran since *2023-09-12 09:15:30*.
 
 ## Settings
 
-Settings are read from `config.toml`, which lives in `~/.mcfly/` if that directory exists, otherwise in the platform data directory: `$XDG_DATA_HOME/mcfly/` on Linux, `~/Library/Application Support/McFly/` on macOS, `%LOCALAPPDATA%\McFly\data\` on Windows.
+Settings are read from `config.toml` in the platform config directory: `$XDG_CONFIG_HOME/mcfly/` on Linux (usually `~/.config/mcfly/`), `~/Library/Application Support/McFly/` on macOS, `%APPDATA%\McFly\config\` on Windows.
 
 Every key is optional; anything left out keeps its built-in default. Command-line flags (for example `mcfly search --results 50`) override the config file for that invocation. See [docs/CONFIG.md](docs/CONFIG.md) for the full reference.
 

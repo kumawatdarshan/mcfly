@@ -4,14 +4,13 @@ McFly reads its settings from a single TOML file, `config.toml`.
 
 ## Where the config file lives
 
-If `~/.mcfly/` exists, the file is `~/.mcfly/config.toml`. Otherwise it is
-`config.toml` inside McFly's platform data directory:
+McFly reads `config.toml` from the platform config directory:
 
 | Platform | Path |
 |---|---|
-| Linux | `$XDG_DATA_HOME/mcfly/config.toml` (usually `~/.local/share/mcfly/config.toml`) |
+| Linux | `$XDG_CONFIG_HOME/mcfly/config.toml` (usually `~/.config/mcfly/config.toml`) |
 | macOS | `~/Library/Application Support/McFly/config.toml` |
-| Windows | `%LOCALAPPDATA%\McFly\data\config.toml` |
+| Windows | `%APPDATA%\McFly\config\config.toml` |
 
 The file is optional: without it, every setting keeps its built-in default.
 

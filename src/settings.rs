@@ -632,12 +632,12 @@ impl Settings {
         Settings::mcfly_base_path(data_local_dir).join(PathBuf::from("history.db"))
     }
 
-    // Use ~/.mcfly only if it already exists, otherwise create 'mcfly' folder in XDG_DATA_DIR
+    // The config always lives in the XDG config dir (e.g. ~/.config/mcfly on Linux).
     #[must_use]
     pub fn mcfly_config_path() -> PathBuf {
-        let data_dir = Settings::mcfly_xdg_dir().data_dir().to_path_buf();
-
-        Settings::mcfly_base_path(data_dir).join(PathBuf::from("config.toml"))
+        Settings::mcfly_xdg_dir()
+            .config_dir()
+            .join(PathBuf::from("config.toml"))
     }
 
     fn mcfly_xdg_dir() -> ProjectDirs {
