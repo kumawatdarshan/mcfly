@@ -619,8 +619,7 @@ impl History {
 
                   FROM commands c
                   WHERE id > :min_id AND when_run > :start_time AND when_run < :end_time AND (:dir_filter_off OR dir LIKE :directory)
-                  GROUP BY cmd
-                  ORDER BY id DESC;",
+                  GROUP BY cmd;",
             named_params! {
                 ":when_run_max": &when_run_max,
                 ":history_duration": &(when_run_max - when_run_min),
