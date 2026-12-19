@@ -272,22 +272,7 @@ impl History {
         fuzzy: i16,
         result_sort: &ResultSort,
     ) -> Vec<Command> {
-        let (wildcard, match_function, cmd) = if Self::is_case_sensitive(cmd) {
-            // escape '*' with '[*]' and replace '%' with '*' for glob matching
-            ("*", "GLOB", cmd.replace("*", "[*]").replace("%", "*"))
-        } else {
-            ("%", "LIKE", cmd.to_string())
-        };
-
-        let mut like_query = wildcard.to_string();
-
-        if fuzzy > 0 {
-            like_query.push_str(&cmd.split("").collect::<Vec<&str>>().join(wildcard));
-        } else {
-            like_query.push_str(&cmd);
-        }
-
-        like_query += wildcard;
+        let (like_query, match_function, cmd) = Self::match_query(cmd, fuzzy);
 
         let order_by_column: &str = match &result_sort {
             ResultSort::LastRun => "last_run",
@@ -450,6 +435,74 @@ impl History {
         names
     }
 
+    /// Lightweight search for the minimal cache table, which only holds `cmd`
+    /// and `last_run` (no ranking features).
+    pub fn find_last_run_matches(&self, cmd: &str, num: i16, fuzzy: i16) -> Vec<Command> {
+        let (like_query, match_function, cmd) = Self::match_query(cmd, fuzzy);
+
+        let query = format!(
+            "SELECT cmd, last_run FROM contextual_commands
+             WHERE cmd {match_function} (:like)
+             ORDER BY last_run DESC LIMIT :limit"
+        );
+
+        let mut statement = self
+            .connection
+            .prepare(&query)
+            .unwrap_or_else(|err| panic!("McFly error: Prepare to work ({err})"));
+        let command_iter = statement
+            .query_map(
+                named_params! { ":like": &like_query, ":limit": &num },
+                |row| {
+                    let text: String = row
+                        .get(0)
+                        .unwrap_or_else(|err| panic!("McFly error: cmd to be readable ({err})"));
+
+                    Ok(Command {
+                        match_indices: Self::calc_match_indices(&text, &cmd, fuzzy),
+                        cmd: text,
+                        last_run: row.get(1).unwrap_or_else(|err| {
+                            panic!("McFly error: last_run to be readable ({err})")
+                        }),
+                        ..Command::default()
+                    })
+                },
+            )
+            .unwrap_or_else(|err| panic!("McFly error: Query Map to work ({err})"));
+
+        let mut names = Vec::new();
+        for result in command_iter {
+            names.push(result.unwrap_or_else(|err| {
+                panic!("McFly error: Unable to load command from DB ({err})")
+            }));
+        }
+
+        names
+    }
+
+    /// Build the LIKE/GLOB pattern used to match commands.
+    /// Returns the pattern, the SQL operator, and the (possibly escaped) search string.
+    fn match_query(cmd: &str, fuzzy: i16) -> (String, &'static str, String) {
+        let (wildcard, match_function, cmd) = if Self::is_case_sensitive(cmd) {
+            // escape '*' with '[*]' and replace '%' with '*' for glob matching
+            ("*", "GLOB", cmd.replace("*", "[*]").replace("%", "*"))
+        } else {
+            ("%", "LIKE", cmd.to_string())
+        };
+
+        let mut like_query = wildcard.to_string();
+
+        if fuzzy > 0 {
+            like_query.push_str(&cmd.split("").collect::<Vec<&str>>().join(wildcard));
+        } else {
+            like_query.push_str(&cmd);
+        }
+
+        like_query += wildcard;
+
+        (like_query, match_function, cmd)
+    }
+
     /// Enable case sensitivity when input string contains uppercase
     fn is_case_sensitive(cmd: &str) -> bool {
         cmd.chars().any(|c| c.is_uppercase())
@@ -498,17 +551,8 @@ impl History {
         end_time: Option<i64>,
         now: Option<i64>,
         limit: Option<i64>,
+        features: bool,
     ) {
-        let lookback: u16 = 3;
-
-        let mut last_commands = self.last_command_templates(session_id, lookback as i16, 0);
-        if last_commands.len() < lookback as usize {
-            last_commands = self.last_command_templates(&None, lookback as i16, 0);
-            while last_commands.len() < lookback as usize {
-                last_commands.push(String::new());
-            }
-        }
-
         #[allow(unused_variables)]
         let beginning_of_execution = Instant::now();
 
@@ -519,6 +563,60 @@ impl History {
         self.connection
             .execute("DROP TABLE IF EXISTS temp.contextual_commands;", [])
             .unwrap_or_else(|err| panic!("McFly error: Removal of temp table to work ({err})"));
+
+        let dir_filter_off = match &result_filter {
+            ResultFilter::Global => true,
+            ResultFilter::CurrentDirectory => false,
+        };
+
+        let min_id = if let Some(limit_value) = limit {
+            let max_id: i64 = self
+                .connection
+                .query_row("SELECT IFNULL(MAX(id), 0) FROM commands", [], |row| {
+                    row.get(0)
+                })
+                .unwrap_or(0);
+
+            if limit_value > max_id {
+                0
+            } else {
+                (max_id as f64 * (1.0 - (limit_value as f64 / max_id as f64))) as i64
+            }
+        } else {
+            0
+        };
+
+        // When the ranking features aren't needed (last_run sorting with the
+        // debug view off), only keep what the interface actually displays.
+        if !features {
+            self.connection
+                .execute(
+                    "CREATE TEMP TABLE contextual_commands AS SELECT
+                          cmd, MAX(when_run) AS last_run
+                          FROM commands c
+                          WHERE id > :min_id AND when_run > :start_time AND when_run < :end_time AND (:dir_filter_off OR dir LIKE :directory)
+                          GROUP BY cmd;",
+                    named_params! {
+                        ":directory": &dir.to_owned(),
+                        ":dir_filter_off": &dir_filter_off,
+                        ":start_time": &start_time.unwrap_or(0).to_owned(),
+                        ":end_time": &end_time.unwrap_or(i64::MAX).to_owned(),
+                        ":min_id": &min_id,
+                    },
+                )
+                .unwrap_or_else(|err| panic!("McFly error: Creation of temp table to work ({err})"));
+            return;
+        }
+
+        let lookback: u16 = 3;
+
+        let mut last_commands = self.last_command_templates(session_id, lookback as i16, 0);
+        if last_commands.len() < lookback as usize {
+            last_commands = self.last_command_templates(&None, lookback as i16, 0);
+            while last_commands.len() < lookback as usize {
+                last_commands.push(String::new());
+            }
+        }
 
         let (mut when_run_min, when_run_max): (f64, f64) = self
             .connection
@@ -554,28 +652,6 @@ impl History {
                 |row| row.get(0),
             )
             .unwrap_or(100.0);
-
-        let max_id: i64 = self
-            .connection
-            .query_row("SELECT IFNULL(MAX(id), 0) FROM commands", [], |row| {
-                row.get(0)
-            })
-            .unwrap_or(0);
-
-        let min_id = if let Some(limit_value) = limit {
-            if limit_value > max_id {
-                0
-            } else {
-                (max_id as f64 * (1.0 - (limit_value as f64 / max_id as f64))) as i64
-            }
-        } else {
-            0
-        };
-
-        let dir_filter_off = match &result_filter {
-            ResultFilter::Global => true,
-            ResultFilter::CurrentDirectory => false,
-        };
 
         self.connection.execute(
             "CREATE TEMP TABLE contextual_commands AS SELECT
@@ -945,7 +1021,7 @@ impl History {
 
 #[cfg(test)]
 mod tests {
-    use super::is_ignored_command;
+    use super::*;
     use regex::Regex;
 
     #[test]
@@ -984,5 +1060,99 @@ mod tests {
         ));
         assert!(is_ignored_command("curl -H 'token: abc'", Some(&pattern)));
         assert!(!is_ignored_command("git status", Some(&pattern)));
+    }
+
+    fn history_with_commands(commands: &[(&str, i64)]) -> History {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE commands(
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    cmd TEXT NOT NULL,
+                    cmd_tpl TEXT,
+                    session_id TEXT NOT NULL,
+                    when_run INTEGER NOT NULL,
+                    exit_code INTEGER NOT NULL,
+                    selected INTEGER NOT NULL,
+                    dir TEXT,
+                    old_dir TEXT
+                );",
+            )
+            .unwrap();
+        for (cmd, when_run) in commands {
+            connection
+                .execute(
+                    "INSERT INTO commands (cmd, cmd_tpl, session_id, when_run, exit_code, selected, dir)
+                     VALUES (?1, ?1, 'session', ?2, 0, 0, '/tmp')",
+                    rusqlite::params![cmd, when_run],
+                )
+                .unwrap();
+        }
+        History {
+            connection,
+            network: Network::default(),
+        }
+    }
+
+    #[test]
+    fn the_minimal_cache_returns_commands_by_last_run() {
+        let history = history_with_commands(&[("git status", 10), ("ls", 20), ("git status", 30)]);
+        history.build_cache_table(
+            "/tmp",
+            &ResultFilter::Global,
+            &None,
+            None,
+            None,
+            None,
+            None,
+            false,
+        );
+
+        let matches = history.find_last_run_matches("", -1, 0);
+        assert_eq!(
+            matches.iter().map(|c| c.cmd.as_str()).collect::<Vec<_>>(),
+            vec!["git status", "ls"]
+        );
+        assert_eq!(matches[0].last_run, Some(30));
+    }
+
+    #[test]
+    fn the_minimal_cache_matches_the_full_cache_for_last_run_sorting() {
+        let history = history_with_commands(&[("git status", 10), ("ls", 20), ("git status", 30)]);
+        db_extensions::add_db_functions(&history.connection);
+
+        history.build_cache_table(
+            "/tmp",
+            &ResultFilter::Global,
+            &None,
+            None,
+            None,
+            None,
+            None,
+            false,
+        );
+        let minimal: Vec<String> = history
+            .find_last_run_matches("", -1, 0)
+            .into_iter()
+            .map(|c| c.cmd)
+            .collect();
+
+        history.build_cache_table(
+            "/tmp",
+            &ResultFilter::Global,
+            &None,
+            None,
+            None,
+            None,
+            None,
+            true,
+        );
+        let full: Vec<String> = history
+            .find_matches("", -1, 0, &ResultSort::LastRun)
+            .into_iter()
+            .map(|c| c.cmd)
+            .collect();
+
+        assert_eq!(minimal, full);
     }
 }

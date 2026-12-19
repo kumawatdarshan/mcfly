@@ -61,6 +61,7 @@ impl TrainingSampleGenerator {
                 command.when_run,
                 command.when_run,
                 None,
+                true,
             );
 
             // Load the entire match set.

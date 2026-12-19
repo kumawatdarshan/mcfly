@@ -31,6 +31,7 @@ pub struct Interface<'a> {
     in_vim_insert_mode: bool,
     result_sort: ResultSort,
     result_filter: ResultFilter,
+    cache_has_features: bool,
 }
 
 pub struct SelectionResult {
@@ -143,6 +144,7 @@ impl<'a> Interface<'a> {
             in_vim_insert_mode: true,
             result_sort: settings.result_sort.clone(),
             result_filter: settings.result_filter.clone(),
+            cache_has_features: false,
         }
     }
 
@@ -173,7 +175,10 @@ impl<'a> Interface<'a> {
         }
     }
 
-    fn build_cache_table(&self) {
+    fn build_cache_table(&mut self) {
+        // The ranking features are only observable when sorting by rank or
+        // when the debug view prints them.
+        let needs_features = self.result_sort == ResultSort::Rank || self.debug;
         self.history.build_cache_table(
             &self.settings.dir.clone(),
             &self.result_filter,
@@ -182,7 +187,9 @@ impl<'a> Interface<'a> {
             None,
             None,
             self.settings.limit,
+            needs_features,
         );
+        self.cache_has_features = needs_features;
     }
 
     fn menubar<W: Write>(&self, screen: &mut W) {
@@ -442,12 +449,25 @@ impl<'a> Interface<'a> {
         if reset_selection {
             self.selection = 0;
         }
-        self.matches = self.history.find_matches(
-            &self.input.command,
-            self.settings.results as i16,
-            self.settings.fuzzy,
-            &self.result_sort,
-        );
+        // Switching to rank sorting or enabling the debug view needs the full
+        // cache; rebuild it once on demand.
+        if !self.cache_has_features && (self.result_sort == ResultSort::Rank || self.debug) {
+            self.build_cache_table();
+        }
+        self.matches = if self.cache_has_features {
+            self.history.find_matches(
+                &self.input.command,
+                self.settings.results as i16,
+                self.settings.fuzzy,
+                &self.result_sort,
+            )
+        } else {
+            self.history.find_last_run_matches(
+                &self.input.command,
+                self.settings.results as i16,
+                self.settings.fuzzy,
+            )
+        };
     }
 
     fn switch_result_sort(&mut self) {
@@ -665,7 +685,12 @@ impl<'a> Interface<'a> {
                 Char('f') => self.input.move_cursor(Move::Forward),
                 Char('a') => self.input.move_cursor(Move::BOL),
                 Char('e') => self.input.move_cursor(Move::EOL),
-                Char('v') => self.debug = !self.debug,
+                Char('v') => {
+                    self.debug = !self.debug;
+                    if self.debug {
+                        self.refresh_matches(false);
+                    }
+                }
                 Char('k') => {
                     self.input.delete(Move::EOL);
                     self.refresh_matches(true);
