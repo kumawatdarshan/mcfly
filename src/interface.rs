@@ -1056,19 +1056,21 @@ impl<'a> Interface<'a> {
         let mut out = FixedLengthGraphemeString::empty(max_grapheme_length);
 
         let mut match_indices = command.match_indices.iter().peekable();
+        let mut current_color: Option<Color> = None;
 
         for (i, c) in command.cmd.char_indices() {
-            match match_indices.peek() {
+            let color = match match_indices.peek() {
                 Some(&&j) if i == j => {
                     let _ = match_indices.next();
-                    execute!(out, SetForegroundColor(highlight_color)).unwrap();
-                    out.push_grapheme_str(c);
+                    highlight_color
                 }
-                _ => {
-                    execute!(out, SetForegroundColor(base_color)).unwrap();
-                    out.push_grapheme_str(c);
-                }
+                _ => base_color,
+            };
+            if current_color != Some(color) {
+                execute!(out, SetForegroundColor(color)).unwrap();
+                current_color = Some(color);
             }
+            out.push_grapheme_str(c);
         }
 
         if debug {
