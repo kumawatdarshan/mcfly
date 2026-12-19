@@ -635,7 +635,7 @@ impl History {
                 ":last_commands1": &last_commands[1].clone(),
                 ":last_commands2": &last_commands[2].clone(),
                 ":start_time": &start_time.unwrap_or(0).to_owned(),
-                ":end_time": &end_time.unwrap_or(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_else(|err| panic!("McFly error: Time went backwards ({err})")).as_secs() as i64).to_owned(),
+                ":end_time": &end_time.unwrap_or(i64::MAX).to_owned(),
                 ":now": &now.unwrap_or(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_else(|err| panic!("McFly error: Time went backwards ({err})")).as_secs() as i64).to_owned(),
                 ":min_id": &min_id,
             }).unwrap_or_else(|err| panic!("McFly error: Creation of temp table to work ({err})"));
