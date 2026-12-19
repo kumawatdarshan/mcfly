@@ -261,6 +261,8 @@ impl<'a> Interface<'a> {
             &self.matches[offset..len]
         };
 
+        let now = Utc::now();
+
         for command in view_range {
             let mut fg = if self.settings.lightmode {
                 self.settings.colors.lightmode_colors.results_fg
@@ -313,8 +315,7 @@ impl<'a> Interface<'a> {
 
                 let duration = &format_duration(
                     Duration::minutes(
-                        Utc::now()
-                            .signed_duration_since(Utc.timestamp_opt(last_run, 0).unwrap())
+                        now.signed_duration_since(Utc.timestamp_opt(last_run, 0).unwrap())
                             .num_minutes(),
                     )
                     .to_std()
@@ -348,7 +349,7 @@ impl<'a> Interface<'a> {
                     screen,
                     cursor::MoveTo(
                         width - 9,
-                        (command_line_index + self.result_top_index() as i16) as u16
+                        (command_line_index + result_top_index as i16) as u16
                     ),
                     SetForegroundColor(timing_color),
                     Print(format!("{duration:>9}")),
