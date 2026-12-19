@@ -120,7 +120,7 @@ function mcfly_initialize {
     fi
     # Get the command and set the bash text to it, and move the cursor to the end of the line.
     local MCFLY_COMMAND
-    MCFLY_COMMAND=$(command awk 'NR==2{$1=a; print substr($0, 2)}' "$MCFLY_OUTPUT")
+    MCFLY_COMMAND=$(command awk 'NR==2{sub(/^commandline /, ""); print; in_cmd=1; next} in_cmd && /^delete /{exit} in_cmd{print}' "$MCFLY_OUTPUT")
     READLINE_LINE=$MCFLY_COMMAND
     READLINE_POINT=${#READLINE_LINE}
 

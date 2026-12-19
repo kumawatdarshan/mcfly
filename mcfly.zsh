@@ -81,9 +81,21 @@
       echoti smkx
 
       # Interpret commandline/run requests from McFly
-      while read -r key val; do
-        if [[ "$key" = "mode" ]]; then local mode="$val"; fi
-        if [[ "$key" = "commandline" ]]; then local commandline="$val"; fi
+      local mode=""
+      local commandline=""
+      local in_commandline=0
+      while IFS= read -r line; do
+        if [[ "$line" == mode\ * ]]; then
+          mode="${line#mode }"
+          in_commandline=0
+        elif [[ "$line" == commandline\ * ]]; then
+          commandline="${line#commandline }"
+          in_commandline=1
+        elif [[ "$line" == delete\ * ]]; then
+          in_commandline=0
+        elif (( in_commandline )); then
+          commandline+=$'\n'"${line}"
+        fi
       done < "${mcfly_output}"
       command rm -f $mcfly_output
 
