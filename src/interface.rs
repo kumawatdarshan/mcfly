@@ -312,17 +312,16 @@ impl<'a> Interface<'a> {
             }
 
             let command_line_index = self.command_line_index(index as i16);
-            queue!(
+            Interface::queue_result_line(
                 screen,
-                cursor::MoveTo(1, (command_line_index + result_top_index as i16) as u16),
-                Clear(ClearType::CurrentLine),
-                SetBackgroundColor(bg),
-                SetForegroundColor(fg),
-                Print(Interface::truncate_for_display(
-                    command, width, highlight, fg, self.debug
-                ))
-            )
-            .unwrap();
+                command,
+                width,
+                (command_line_index + result_top_index as i16) as u16,
+                bg,
+                fg,
+                highlight,
+                self.debug,
+            );
 
             if let Some(last_run) = command.last_run {
                 queue!(
@@ -1080,6 +1079,40 @@ impl<'a> Interface<'a> {
         false
     }
 
+    /// Draw one result row: paint the whole line with the row background,
+    /// then overlay the (truncated) command text.
+    #[allow(clippy::too_many_arguments)]
+    fn queue_result_line<W: Write>(
+        screen: &mut W,
+        command: &Command,
+        width: u16,
+        row: u16,
+        bg: Color,
+        fg: Color,
+        highlight: Color,
+        debug: bool,
+    ) {
+        queue!(
+            screen,
+            cursor::MoveTo(0, row),
+            Clear(ClearType::CurrentLine),
+            SetBackgroundColor(bg),
+            // Fill the row so the background spans the entire line.
+            Print(" ".repeat(width as usize)),
+        )
+        .unwrap();
+
+        queue!(
+            screen,
+            cursor::MoveTo(1, row),
+            SetForegroundColor(fg),
+            Print(Interface::truncate_for_display(
+                command, width, highlight, fg, debug
+            )),
+        )
+        .unwrap();
+    }
+
     fn truncate_for_display(
         command: &Command,
         width: u16,
@@ -1088,11 +1121,9 @@ impl<'a> Interface<'a> {
         debug: bool,
     ) -> String {
         let debug_space = if debug { 90 } else { 0 };
-        let max_grapheme_length = if width > debug_space {
-            width - debug_space - 9
-        } else {
-            11
-        };
+        // Keep the last 9 columns for the timing column and one column of
+        // gap, otherwise the timing text overwrites the trailing ellipsis.
+        let max_grapheme_length = width.saturating_sub(debug_space + 1).saturating_sub(9);
         if max_grapheme_length == 0 {
             return String::new();
         }
@@ -1271,5 +1302,96 @@ mod tests {
             rendered.ends_with('…'),
             "truncated commands must end with an ellipsis: {rendered:?}"
         );
+    }
+
+    #[test]
+    fn multiline_commands_that_do_not_fit_end_with_an_ellipsis() {
+        // The first line alone is longer than the row, so the cut happens
+        // before any newline is reached.
+        let command = Command {
+            cmd: String::from(
+                "for i in (seq 0 15) if test $i -lt 8 set fg (math 30 + $i) set bg (math 40 + $i)\nelse\nend",
+            ),
+            ..Default::default()
+        };
+
+        let rendered =
+            Interface::truncate_for_display(&command, 40, Color::Blue, Color::White, false);
+
+        assert!(
+            rendered.ends_with('…'),
+            "multiline commands must be marked as truncated too: {rendered:?}"
+        );
+    }
+
+    #[test]
+    fn truncated_commands_leave_room_for_the_timing_column() {
+        let command = Command {
+            cmd: "x".repeat(80),
+            ..Default::default()
+        };
+
+        let rendered =
+            Interface::truncate_for_display(&command, 40, Color::Blue, Color::White, false);
+        let visible = strip_ansi(&rendered);
+
+        assert!(visible.ends_with('…'), "expected an ellipsis: {visible:?}");
+        // The timing column is drawn at width - 9, so the command must end
+        // before it or the ellipsis gets overwritten on screen.
+        assert!(
+            visible.graphemes(true).count() < 40 - 9,
+            "command overlaps the timing column: {visible:?}"
+        );
+    }
+
+    #[test]
+    fn selected_rows_paint_the_whole_line() {
+        let command = Command {
+            cmd: String::from("hx"),
+            ..Default::default()
+        };
+        let mut out: Vec<u8> = Vec::new();
+
+        Interface::queue_result_line(
+            &mut out,
+            &command,
+            40,
+            2,
+            Color::DarkGrey,
+            Color::White,
+            Color::Blue,
+            false,
+        );
+
+        let rendered = String::from_utf8(out).unwrap();
+        let background = SetBackgroundColor(Color::DarkGrey).to_string();
+        let fill = " ".repeat(40);
+
+        assert!(
+            rendered.contains(&fill),
+            "the row background must span the line"
+        );
+        assert!(
+            rendered.find(&background).unwrap() < rendered.find(&fill).unwrap(),
+            "the background must be set before the fill"
+        );
+    }
+
+    /// Remove ANSI escape sequences so the visible text can be asserted on.
+    fn strip_ansi(s: &str) -> String {
+        let mut out = String::new();
+        let mut chars = s.chars();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' {
+                for c in chars.by_ref() {
+                    if c.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
     }
 }
