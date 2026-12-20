@@ -17,6 +17,7 @@ use crossterm::{cursor, execute, queue};
 use humantime::format_duration;
 use std::io::{Write, stdout};
 use std::string::String;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub struct Interface<'a> {
     history: &'a History,
@@ -52,6 +53,15 @@ pub enum MoveSelection {
 pub enum MenuMode {
     Normal,
     ConfirmDelete,
+}
+
+/// Flatten a command onto a single line so it can't spill over the fixed rows
+/// of the interface. Only single-byte ASCII control characters are replaced,
+/// so byte offsets (and therefore match indices) stay valid.
+fn single_line(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_ascii_control() { ' ' } else { c })
+        .collect()
 }
 
 /// Label for a key in the menubar: a configured `[keybinds]` entry wins,
@@ -227,7 +237,11 @@ impl<'a> Interface<'a> {
             cursor::MoveTo(1, prompt_line_index),
             SetForegroundColor(fg),
             Clear(ClearType::CurrentLine),
-            Print(format!("{} {}", self.settings.prompt, self.input)),
+            Print(format!(
+                "{} {}",
+                self.settings.prompt,
+                single_line(&self.input.command)
+            )),
             cursor::MoveTo(self.input.cursor as u16 + 3, prompt_line_index),
             cursor::Show
         )
@@ -1079,12 +1093,27 @@ impl<'a> Interface<'a> {
         } else {
             11
         };
-        let mut out = FixedLengthGraphemeString::empty(max_grapheme_length);
+        if max_grapheme_length == 0 {
+            return String::new();
+        }
+
+        // Commands can span multiple lines; flatten them so one entry always
+        // occupies one row of the interface. Replacing ASCII control
+        // characters is byte-for-byte, so match indices stay aligned.
+        let flattened = single_line(&command.cmd);
+        let truncated = flattened.graphemes(true).count() > max_grapheme_length as usize;
+
+        // Reserve a column for the trailing ellipsis when the command is cut.
+        let mut out = FixedLengthGraphemeString::empty(if truncated {
+            max_grapheme_length - 1
+        } else {
+            max_grapheme_length
+        });
 
         let mut match_indices = command.match_indices.iter().peekable();
         let mut current_color: Option<Color> = None;
 
-        for (i, c) in command.cmd.char_indices() {
+        for (i, c) in flattened.char_indices() {
             let color = match match_indices.peek() {
                 Some(&&j) if i == j => {
                     let _ = match_indices.next();
@@ -1097,6 +1126,15 @@ impl<'a> Interface<'a> {
                 current_color = Some(color);
             }
             out.push_grapheme_str(c);
+        }
+
+        if truncated {
+            if current_color != Some(base_color) {
+                execute!(out, SetForegroundColor(base_color)).unwrap();
+            }
+            out.max_grapheme_length += 1;
+            out.push_grapheme_str("…");
+            out.max_grapheme_length -= 1;
         }
 
         if debug {
@@ -1186,3 +1224,52 @@ impl<'a> Interface<'a> {
 // Ctrl('q') | Ctrl('v') => quoted insert
 // Ctrl('y') => yank
 // Ctrl('_') => undo
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::Command;
+
+    #[test]
+    fn multiline_commands_render_on_a_single_line() {
+        let command = Command {
+            cmd: String::from("set fg (math 30 + $i)\nset bg (math 40 + $i)"),
+            ..Default::default()
+        };
+
+        let rendered =
+            Interface::truncate_for_display(&command, 120, Color::Blue, Color::White, false);
+
+        assert!(
+            !rendered.contains('\n'),
+            "newlines must not reach the terminal: {rendered:?}"
+        );
+        assert!(
+            rendered.contains("set bg (math 40 + $i)"),
+            "the whole command must still be shown: {rendered:?}"
+        );
+    }
+
+    #[test]
+    fn single_line_flattens_control_characters() {
+        assert_eq!(single_line("a\nb\tc\rd"), "a b c d");
+        // Byte offsets are preserved so match indices stay aligned.
+        assert_eq!(single_line("a\nb").len(), "a\nb".len());
+    }
+
+    #[test]
+    fn long_commands_end_with_an_ellipsis() {
+        let command = Command {
+            cmd: String::from("a very long command that will definitely not fit on screen"),
+            ..Default::default()
+        };
+
+        let rendered =
+            Interface::truncate_for_display(&command, 20, Color::Blue, Color::White, false);
+
+        assert!(
+            rendered.ends_with('…'),
+            "truncated commands must end with an ellipsis: {rendered:?}"
+        );
+    }
+}

@@ -76,7 +76,10 @@ if test "$__MCFLY_LOADED" != "loaded"
       rm -f $mcfly_output
 
       if test (count $commandline) -gt 0
-        commandline -- (string join \n -- $commandline)
+        # string collect keeps the joined lines a single argument; without it
+        # the command substitution splits the command back into one arg per line.
+        set -l joined (string join \n -- $commandline | string collect)
+        commandline -- $joined
       end
       if test "$mode" = "run"
         commandline -f execute
